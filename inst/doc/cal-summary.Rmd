@@ -1,0 +1,121 @@
+---
+title: "Bias-corrected calibration error"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Bias-corrected calibration error}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", R.options = list(digits = 4))
+code <- readLines(system.file("examples", "cal-summary.R", package = "predtools", mustWork = TRUE))
+starts <- grep("^# ", code)
+knitr::read_chunk(lines = code, from = starts, from.offset = 1L,
+                  labels = chartr(" ", "-", substring(code[starts], 3L)))
+```
+
+## General background
+
+The integrated calibration index (ICI) averages the absolute gaps between a
+fitted calibration curve and model predictions. Sampling noise can inflate
+these gaps. `cal_summary()` uses the curve's standard errors to correct for
+this bias. [ICI and error percentiles](https://doi.org/10.1002/sim.8281) ·
+[Bias corrections](https://arxiv.org/abs/2611.33846)
+
+## Exemplary data preparation
+
+Predict 30-day mortality in GUSTO from seven patient characteristics (see
+`?gusto`). Develop the model in a random sample of 500 patients and validate
+it in another 1,000.
+
+```{r Fit-the-mortality-model}
+```
+
+## Calling cal_summary()
+
+Supply the calibration curve in one of three ways:
+
+| Input method | Call | Input |
+|:-:|:-----|:------|
+| 1 | `cal_summary(ehat = , se = )` | fitted values and SEs from any smoother |
+| 2 | `cal_summary(curve = , [p = ])` | a fitted smoother object (e.g., LOESS) |
+| 3 | `cal_summary(curve = )` | the calibration curve object from another package (currently pmcalibration) |
+
+### Input method 1: fitted values and SEs from any smoother
+
+Fit a calibration curve in the validation data, here a binomial spline. `ehat`
+is the curve's fitted risk minus the predicted risk, and `se` is the standard
+error of the fitted risk.
+
+```{r Fit-the-calibration-curve}
+```
+
+::: {style="color: #8b1a1a; background: #fdecea; border-left: 4px solid #c62828; padding: 0.6em 1em; margin: 1em 0;"}
+**Not checked:** that `ehat` is fitted minus predicted risk and `se` holds its
+standard errors, both on the probability scale (`type = "response"`).
+:::
+
+```{r Default-ICI}
+```
+
+The printout uses probabilities, so 0.01 is one percentage point. The numbers
+are in `$estimate` (bias-corrected) and `$raw` (unadjusted).
+
+```{r extract}
+result <- cal_summary(ehat, se)
+result$estimate
+result$raw
+```
+
+Use `method` to choose another bias correction and `q` to add percentiles of
+absolute error, such as E50 and E90; see `?cal_summary`.
+
+### Input method 2: a fitted smoother object (e.g., LOESS)
+
+Pass the fitted smoother as `curve`. `cal_summary()` finds the predicted risks
+in the smoother's data. The spline above gives the same result as before.
+
+```{r Pass-the-fitted-curve}
+```
+
+The smoother can be a `loess()` fit, a binomial `glm()` or `mgcv::gam()` fit,
+or an `rms::lrm()` fit.
+
+```{r Use-a-loess-curve}
+```
+
+**When `p` is required.** If the smoother's predictor is not the predicted risk
+itself, for example a log-odds computed beforehand, `cal_summary()` cannot
+recover the risks and asks for them. Supply them as `p`.
+
+```{r p-required, error = TRUE}
+validation$lp <- qlogis(validation$risk)
+curve_lp <- glm(day30 ~ splines::ns(lp, df = 3), data = validation,
+                family = binomial())
+cal_summary(curve = curve_lp)
+cal_summary(curve = curve_lp, p = validation$risk)
+```
+
+::: {style="color: #8b1a1a; background: #fdecea; border-left: 4px solid #c62828; padding: 0.6em 1em; margin: 1em 0;"}
+**Fit the smoother to the validation data, with the predicted risk (or its
+log-odds) as its only predictor.** `cal_summary()` stops if `p`, recovered or
+supplied, does not reproduce the smoother's fitted values.
+:::
+
+### Input method 3: the calibration curve object from another package
+
+`cal_summary()` currently accepts pmcalibration objects, for binary and
+time-to-event outcomes.
+
+```{r pmcalibration, eval = FALSE}
+library(pmcalibration)
+pmc <- pmcalibration(y = validation$day30, p = validation$risk,
+                     ci = "pw", eval = validation$risk)
+cal_summary(curve = pmc, q = c(0.5, 0.9))
+```
+
+::: {style="color: #8b1a1a; background: #fdecea; border-left: 4px solid #c62828; padding: 0.6em 1em; margin: 1em 0;"}
+**Call `pmcalibration()` with `ci = "pw"` and `eval = p`**; otherwise
+`cal_summary()` stops.
+:::
